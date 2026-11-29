@@ -1185,7 +1185,7 @@ st.markdown("""
         font-weight: 600 !important;
     }
     </style>
-    
+
     <div class="sovereign-masthead">
         <div class="tricolour-rule"></div>
         <div class="masthead-body">
@@ -1271,7 +1271,7 @@ def apply_advocate_profile(text):
 
     out = re.sub(r'(Enrollment No\.:\s*[^\n]+)(\n(?:[^\n]*\n){0,3})', _ensure_counsel_block, out)
 
-    # 4. Enforce Party Role ABOVE "THROUGH" at the bottom of Court Pleadings (Fixes inverted THROUGH / DEFENDANT)
+    # 4. Enforce Party Role ABOVE "THROUGH" at the bottom of Court Pleadings
     out = re.sub(
         r'\bTHROUGH\b\s*\n+\s*(COMPLAINANT|DEFENDANT|PETITIONER\(S\)|PETITIONER|PLAINTIFF\s*/\s*APPLICANT|PLAINTIFF|APPLICANT\s*/\s*ACCUSED|APPLICANT)\b',
         r'\1\n\nTHROUGH',
@@ -1279,7 +1279,7 @@ def apply_advocate_profile(text):
         flags=re.IGNORECASE
     )
     out = re.sub(
-        r'(\bTHROUGH\b\s*\n(?:[^\n]+\n){1,7}?)\s*\n(COMPLAINANT|DEFENDANT|PETITIONER\(S\)|PETITIONER|PLAINTIFF\s*/\s*APPLICANT|PLAINTIFF|APPLICANT\s*/\s*ACCUSED|APPLICANT)\s*(?=\n\s*(?:VERIFICATION|---|LIST OF|$))',
+        r'(\bTHROUGH\b\s*\n(?:[^\n]+\n){1,7}?)\n*(COMPLAINANT|DEFENDANT|PETITIONER\(S\)|PETITIONER|PLAINTIFF\s*/\s*APPLICANT|PLAINTIFF|APPLICANT\s*/\s*ACCUSED|APPLICANT)\s*(?=\n\s*(?:VERIFICATION|---|LIST OF|$)|$)',
         r'\2\n\n\1',
         out,
         flags=re.IGNORECASE
@@ -1373,7 +1373,7 @@ def create_word_doc(markdown_text, doc_title="Legal_Document"):
     )
     cleaned = re.sub(r'^```[a-zA-Z]*\n', '', cleaned.strip())
     cleaned = re.sub(r'\n```$', '', cleaned.strip())
-    
+
     lines = cleaned.split("\n")
     html_blocks = []
     in_table = False
@@ -1406,7 +1406,7 @@ def create_word_doc(markdown_text, doc_title="Legal_Document"):
 
     for raw_line in lines:
         line = raw_line.strip()
-        
+
         if line.startswith("|") and line.endswith("|"):
             if re.match(r'^\|[\s\-\:\|]+\|$', line):
                 continue
@@ -1433,7 +1433,7 @@ def create_word_doc(markdown_text, doc_title="Legal_Document"):
         plain_upper = re.sub(r'\*+', '', line).strip().upper()
         stripped_role = re.sub(r'^\.\.\.\s*', '', plain_upper).strip()
 
-        # Track whether we are inside a Cause Title block (between IN THE MATTER OF: and the Pleading Title / Body)
+        # Track whether we are inside a Cause Title block
         if plain_upper.startswith("IN THE MATTER OF:"):
             in_cause_title = True
         elif any(plain_upper.startswith(p) for p in [
@@ -1739,9 +1739,9 @@ with st.sidebar:
         accept_multiple_files=True,
         help="Upload 1 or more PDFs (NI Act, Criminal FIR/Bail, Civil CPC Plaint, or Contract) to audit, or enter facts in the console."
     )
-    
+
     trigger_audit = False
-    
+
     if uploaded_pdfs:
         current_sig = "|".join([f"{f.name}:{f.size}" for f in uploaded_pdfs])
         if current_sig != st.session_state.docket_signature:
@@ -1754,21 +1754,21 @@ with st.sidebar:
                 vision_files = []
                 total_p = 0
                 file_badges = []
-                
+
                 for pdf_file in uploaded_pdfs:
                     try:
                         raw_bytes = pdf_file.getvalue()
                         reader = PdfReader(pdf_file)
                         num_p = len(reader.pages)
                         total_p += num_p
-                        
+
                         extracted_pages = []
                         for idx, page in enumerate(reader.pages):
                             page_txt = page.extract_text() or ""
                             if page_txt.strip():
                                 tag = f"[PAGE {idx + 1}]" if len(uploaded_pdfs) == 1 else f"[{pdf_file.name} | PAGE {idx + 1}]"
                                 extracted_pages.append(f"\n--- {tag} ---\n{page_txt}")
-                        
+
                         doc_text = "\n".join(extracted_pages).strip()
                         if len(doc_text) > 30:
                             combined_text_blocks.append(f"\n=== DOCUMENT: {pdf_file.name} ===\n{doc_text}")
@@ -1787,12 +1787,12 @@ with st.sidebar:
                         })
                         total_p += 1
                         file_badges.append(f"• {pdf_file.name} (Scanned)")
-                
+
                 st.session_state.docket_text = "\n".join(combined_text_blocks).strip()
                 st.session_state.docket_vision_files = vision_files
                 st.session_state.total_pages = total_p
                 st.session_state.docket_summary = "<br>".join(file_badges)
-        
+
         st.markdown(
             f"<div class='docket-badge'>"
             f"<b>Active Docket ({st.session_state.total_pages} Page(s)):</b><br>"
@@ -1900,3 +1900,261 @@ with st.sidebar:
             ],
             index=1
         )
+
+    # HANDLE AGENT DOOT EXECUTION
+    if trigger_doot:
+        if not st.session_state.messages and not st.session_state.docket_text:
+            st.warning("Run a Case Audit or enter case facts first so Agent DOOT can prepare the client briefing.")
+        elif not api_key_pool:
+            st.error("Please configure your Google API Key in Section IV or Streamlit Secrets.")
+        else:
+            with st.spinner("Agent DOOT: Preparing Client Briefing & Calendar Alert..."):
+                case_ctx = "\n\n".join([f"{m['role'].upper()}: {m['content']}" for m in st.session_state.messages[-4:]])
+                if not case_ctx and st.session_state.docket_text:
+                    case_ctx = st.session_state.docket_text[:8000]
+                doot_prompt = f"""
+                You are Agent DOOT (Autonomous Chambers Law Clerk). Based on the case audit/facts below, write a crisp, professional 5-line WhatsApp update for the Lawyer to send to their Client:
+                - Line 1: *⚖️ CASE STATUS UPDATE — CHAMBERS BRIEFING*
+                - Line 2: *Matter / Subject:* (Parties & Core Dispute/Instrument)
+                - Line 3: *Legal Audit Verdict:* (1-sentence summary of key statutory finding)
+                - Line 4: *Immediate Next Action:* (What pleading/step we are taking next)
+                - Line 5: *Key Statutory Date:* {doot_deadline_type} on {doot_date.strftime('%d %b %Y')}.
+                Keep it under 95 words, plain WhatsApp formatting (*bold*), no markdown tables.
+
+                CASE CONTEXT:
+                {case_ctx[:15000]}
+                """
+                doot_payload = {
+                    "contents": [{"role": "user", "parts": [{"text": doot_prompt}]}],
+                    "generationConfig": {"temperature": 0.1}
+                }
+                for m_name in ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.5-flash"]:
+                    res = call_model(m_name, api_key_pool, doot_payload)
+                    if res["success"]:
+                        st.session_state.doot_whatsapp_msg = res["text"].strip()
+                        st.session_state.doot_calendar_ics = create_ics_alert(
+                            doot_deadline_type,
+                            doot_date,
+                            st.session_state.doot_whatsapp_msg
+                        )
+                        st.rerun()
+                        break
+
+    st.markdown("---")
+    if st.button("New Matter / Clear Record", use_container_width=True):
+        st.session_state.messages = []
+        st.session_state.raw_generated_draft = ""
+        st.session_state.generated_draft = ""
+        st.session_state.generated_draft_title = ""
+        st.session_state.pending_request = None
+        st.session_state.doot_whatsapp_msg = ""
+        st.session_state.doot_calendar_ics = ""
+        st.rerun()
+
+# 9. DISPLAY CONVERSATION HISTORY
+for message in st.session_state.messages:
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+
+# 10. CAPTURE USER ACTION (CHAT, AUDIT, OR DRAFT) & LOCK IN SESSION STATE
+chat_prompt = st.chat_input("Enter case facts (NI Act, Criminal FIR/Bail, Civil CPC, or Contract/Arbitration), statutory queries, or docket questions...")
+
+if trigger_audit and st.session_state.docket_signature:
+    st.session_state.messages = []
+    st.session_state.raw_generated_draft = ""
+    st.session_state.generated_draft = ""
+    st.session_state.generated_draft_title = ""
+    audit_prompt = (
+        "**Agent Handoff (`NETRA → VIDHI` — Multi-Practice Procedural & Limitation Audit):** Execute MODE 2 for the uploaded document(s). "
+        "Verify all statutory timelines automatically, list every genuine legal/factual defect or ground clearly with exact page/paragraph citations, "
+        "and under Section 3 state the immediate next procedural step and exact **Agent LEKHAK** sidebar document to generate for "
+        "BOTH **Defense/Respondent/Accused** and **Complainant/Plaintiff/Claimant**."
+    )
+    st.session_state.messages.append({"role": "user", "content": audit_prompt})
+    st.session_state.pending_request = {"is_draft": False, "draft_type": None}
+    st.rerun()
+
+elif trigger_draft:
+    if not st.session_state.messages and not st.session_state.docket_signature:
+        st.warning("Please upload a PDF docket or enter case facts in the console before generating a pleading.")
+    else:
+        draft_prompt = f"**Agent Handoff (`VIDHI → LEKHAK` — Senior Pleading Drafter):** Generate `{draft_type}`"
+        st.session_state.messages.append({"role": "user", "content": draft_prompt})
+        st.session_state.pending_request = {"is_draft": True, "draft_type": draft_type}
+        st.rerun()
+
+elif chat_prompt:
+    st.session_state.messages.append({"role": "user", "content": chat_prompt})
+    st.session_state.pending_request = {"is_draft": False, "draft_type": None}
+    st.rerun()
+
+# 11. RUN AI ENGINE (SURVIVES ANY WIDGET INTERACTION)
+if st.session_state.pending_request:
+    is_draft_generation = st.session_state.pending_request["is_draft"]
+    active_draft_type = st.session_state.pending_request["draft_type"] or draft_type
+
+    with st.chat_message("assistant"):
+        if not api_key_pool:
+            st.session_state.messages.pop()
+            st.session_state.pending_request = None
+            st.error("Please enter your Google API Key in Section IV of the sidebar or configure `GEMINI_API_KEY` in Streamlit Secrets.")
+        else:
+            spinner_text = (
+                f"Agent LEKHAK: Drafting {active_draft_type}..."
+                if is_draft_generation
+                else "Agent VIDHI: Auditing Case Record & Statutory Timelines..."
+            )
+            with st.spinner(spinner_text):
+                try:
+                    gemini_contents = []
+
+                    # BRANCH A: DEDICATED SINGLE-DOCUMENT DRAFTING ENGINE (AGENT LEKHAK)
+                    if is_draft_generation:
+                        selected_blueprint = DRAFT_BLUEPRINTS[active_draft_type]
+                        prior_context = "\n\n".join([
+                            f"{m['role'].upper()}:\n{m['content']}"
+                            for m in st.session_state.messages[:-1]
+                        ])
+                        parts_list = []
+                        for v_file in st.session_state.docket_vision_files:
+                            parts_list.append({
+                                "inline_data": {
+                                    "mime_type": "application/pdf",
+                                    "data": v_file["base64"]
+                                }
+                            })
+                        docket_block = (
+                            f"\n\n=== UPLOADED CASE DOCKET ===\n{st.session_state.docket_text[:180000]}\n=== END DOCKET ===\n"
+                            if st.session_state.docket_text else ""
+                        )
+                        draft_instruction = f"""
+                        You are Agent LEKHAK, an elite Indian Legal Drafting Engine receiving a structured case handoff from Agent NETRA and Agent VIDHI.
+                        Generate ONLY the single requested legal instrument below: "{active_draft_type}".
+
+                        STRICT LEGAL & ETHICAL COMPLIANCE RULES:
+                        1. Output ONLY the formal legal document text itself following the exact verbatim paragraphs and structure in the Blueprint below. Do NOT summarize, skip, or truncate any paragraph of the Blueprint.
+                        2. Replace every `{{{{...}}}}` instruction with the exact facts, party names, dates, amounts, and legal grounds from the Case Docket and Audit History below. NEVER output any `{{{{...}}}}` curly-brace instructions in your final text.
+                        3. NEVER write "Nyaya-AI", "Nyaya-Agent", or "Senior Advocate" anywhere, and never write "Supreme Court of India" in the Advocate letterhead or signature block. Keep the bracketed counsel placeholders (`[NAME OF ADVOCATE]`, `[INSERT ENROLLMENT NO.]`, `[INSERT CHAMBER / OFFICE ADDRESS]`, `[INSERT EMAIL]`, `[INSERT MOBILE NO.]`) intact so the deterministic letterhead stamper can populate them.
+                        4. STRICT ANTI-FABRICATION RULE: Populate every known fact from the record, but NEVER invent or guess any date, father's name, residential address, bank branch, police station, invoice number, or case number that is missing from the record—always retain the bold uppercase bracketed placeholder (e.g., `[INSERT COMPLETE ADDRESS]`, `[INSERT FIR NO.]`, `[INSERT DATE]`) for any missing fact.
+
+                        {selected_blueprint}
+                        {docket_block}
+                        === PRIOR CASE AUDIT & FACTS (FROM AGENT VIDHI) ===
+                        {prior_context}
+                        """
+                        parts_list.append({"text": draft_instruction})
+                        gemini_contents.append({"role": "user", "parts": parts_list})
+
+                    # BRANCH B: STANDARD CHAT OR PDF AUDIT FLOW (AGENT VIDHI)
+                    else:
+                        for i, msg in enumerate(st.session_state.messages):
+                            api_role = "user" if msg["role"] == "user" else "model"
+                            text = msg["content"]
+                            parts_list = []
+
+                            if i == 0 and api_role == "user":
+                                for v_file in st.session_state.docket_vision_files:
+                                    parts_list.append({
+                                        "inline_data": {
+                                            "mime_type": "application/pdf",
+                                            "data": v_file["base64"]
+                                        }
+                                    })
+
+                                if st.session_state.docket_text:
+                                    pdf_context = (
+                                        f"\n\n=== UPLOADED CASE DOCKET ({st.session_state.total_pages} Pages) ===\n"
+                                        f"{st.session_state.docket_text[:180000]}\n"
+                                        f"=== END OF DOCKET ===\n"
+                                    )
+                                    text = f"{SYSTEM_ROLE}{pdf_context}\n\nLawyer's Request:\n{text}"
+                                    parts_list.append({"text": text})
+                                elif st.session_state.docket_vision_files:
+                                    text = f"{SYSTEM_ROLE}\n\nAnalyze the attached scanned PDF docket.\nLawyer's Request:\n{text}"
+                                    parts_list.append({"text": text})
+                                else:
+                                    text = f"{SYSTEM_ROLE}\n\nLawyer's Request:\n{text}"
+                                    parts_list.append({"text": text})
+                            else:
+                                parts_list.append({"text": text})
+
+                            gemini_contents.append({"role": api_role, "parts": parts_list})
+
+                    payload = {
+                        "contents": gemini_contents,
+                        "generationConfig": {"temperature": 0.0}
+                    }
+
+                    winner = None
+                    errors = []
+
+                    # OPTION 1: HIGH MODE (TOP PRO & LATEST FULL MODELS + CROSS-GEN SAFETY NET)
+                    if "High" in routing_mode:
+                        high_models = [
+                            "gemini-3.8-pro",
+                            "gemini-3.8-flash",
+                            "gemini-3.6-pro",
+                            "gemini-3.1-pro",
+                            "gemini-3.6-flash",
+                            "gemini-3.5-flash",
+                            "gemini-2.5-pro",
+                            "gemini-2.5-flash"
+                        ]
+                        for model in high_models:
+                            result = call_model(model, api_key_pool, payload)
+                            if result["success"]:
+                                winner = result
+                                break
+                            else:
+                                errors.append(f"{result['model']} ({result['error']})")
+                        mode_badge = "High Precision"
+
+                    # OPTION 2: PARALLEL RACE (FULL FLASH MODELS ONLY — PREVENTS LITE TRUNCATION ON LONG PLEADINGS)
+                    else:
+                        race_models = [
+                            "gemini-3.6-flash",
+                            "gemini-3.5-flash",
+                            "gemini-2.5-flash"
+                        ]
+                        executor = ThreadPoolExecutor(max_workers=len(race_models))
+                        futures = [executor.submit(call_model, model, api_key_pool, payload) for model in race_models]
+                        for future in as_completed(futures):
+                            result = future.result()
+                            if result["success"]:
+                                winner = result
+                                break
+                            else:
+                                errors.append(f"{result['model']} ({result['error']})")
+                        executor.shutdown(wait=False, cancel_futures=True)
+                        mode_badge = "Parallel Race"
+
+                    if winner:
+                        raw_output = re.sub(r'<br\s*/?>', ' — ', winner["text"], flags=re.IGNORECASE)
+                        if is_draft_generation:
+                            st.session_state.raw_generated_draft = raw_output
+                            clean_output = apply_advocate_profile(raw_output)
+                            st.session_state.generated_draft = clean_output
+                            st.session_state.generated_draft_title = active_draft_type
+                        else:
+                            clean_output = raw_output
+
+                        st.markdown(clean_output)
+                        docket_tag = f" | {st.session_state.total_pages}p Docket" if st.session_state.total_pages else ""
+                        if is_draft_generation:
+                            agent_badge = "Pipeline: `NETRA → VIDHI → LEKHAK`" if st.session_state.total_pages else "Pipeline: `VIDHI → LEKHAK`"
+                        else:
+                            agent_badge = "Pipeline: `NETRA → VIDHI`" if st.session_state.total_pages else "Agent: `VIDHI`"
+
+                        st.caption(f"{agent_badge} | {mode_badge} | `{winner['model']}` ({winner['time']:.2f}s){docket_tag}")
+                        st.session_state.messages.append({"role": "assistant", "content": clean_output})
+                        st.session_state.pending_request = None
+                        st.rerun()
+                    else:
+                        st.session_state.messages.pop()
+                        st.session_state.pending_request = None
+                        st.error("All model clusters busy:\n" + "\n".join(errors))
+
+                except Exception as e:
+                    st.session_state.messages.pop()
+                    st.session_state.pending_request = None
+                    st.error(f"System Error: {e}")
